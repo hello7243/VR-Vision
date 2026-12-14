@@ -371,6 +371,15 @@ function layout(){
 function resizeP(o, k){ o.userData.dist = THREE.MathUtils.clamp(o.userData.dist * k, 420, 3000); place(o, o.position.clone(), o.userData.dist); }
 
 /* ---------- weather (Open-Meteo, no key) ---------- */
+let myPos = null;
+const mapURL = () => `https://maps.google.com/maps?q=${myPos ? myPos.join(',') : 'Coimbatore'}&output=embed`;
+function setMapLinks(){
+  const [lat, lon] = myPos, f = n => n.toFixed(4);
+  for (const b of web.element.querySelectorAll('[data-act="wGo"]')){
+    if (b.textContent === 'Maps') b.dataset.u = mapURL();
+    if (b.textContent === 'OpenStreetMap') b.dataset.u = `https://www.openstreetmap.org/export/embed.html?bbox=${f(lon - .06)},${f(lat - .04)},${f(lon + .06)},${f(lat + .04)}&layer=mapnik`;
+  }
+}
 const WMO = c => c === 0 ? ['☀️', 'Clear'] : c <= 2 ? ['⛅', 'Partly cloudy'] : c === 3 ? ['☁️', 'Cloudy'] : c <= 48 ? ['🌫️', 'Fog'] :
   c <= 57 ? ['🌦️', 'Drizzle'] : c <= 67 ? ['🌧️', 'Rain'] : c <= 77 ? ['❄️', 'Snow'] : c <= 82 ? ['🌦️', 'Showers'] : ['⛈️', 'Thunderstorm'];
 async function loadWeather(){
@@ -378,6 +387,7 @@ async function loadWeather(){
   try {
     const p = await new Promise((ok, no) => navigator.geolocation.getCurrentPosition(ok, no, {timeout: 8000, maximumAge: 600000}));
     lat = p.coords.latitude; lon = p.coords.longitude; name = '';
+    myPos = [lat, lon]; setMapLinks();
   } catch {}
   try {
     const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code,relative_humidity_2m,wind_speed_10m&hourly=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min&forecast_days=2&timezone=auto`);
@@ -648,7 +658,7 @@ const acts = {
   spBack: () => spCtl && spCtl.seek(Math.max(0, spPos - 15)), spFwd: () => spCtl && spCtl.seek(spPos + 15),
   spList: e => { const u = 'spotify:playlist:' + e.dataset.id; spCtl ? spCtl.loadUri(u) : (spQueued = u); },
   spClose: () => { sp.element.hidden = true; if (spCtl && !spPaused) spCtl.pause(); },
-  maps: () => { openWeb('https://maps.google.com/maps?q=Coimbatore&output=embed'); front(web); },
+  maps: () => { openWeb(mapURL()); front(web); },
   kb: () => front(kb, -.12), wxHere: () => { front(wx); $('#bWx').textContent = 'Hide weather'; },
   worldT: () => setWorld(world === 'room' ? 'space' : 'room'),
   ext: e => { const w = window.open(e.dataset.u, '_blank'); if (!w) toast('Tap that icon with your finger to open it (it leaves SK Vision)'); },
@@ -755,6 +765,7 @@ document.addEventListener('pointerup', () => { if (touchDrag){ endDrag(); touchD
 let hl = null, res = null, lastT = -1, frames = 0, fps = 0, fpsT = performance.now();
 const BONES = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
 const PALM = [0, 1, 5, 9, 13, 17];
+const PALM_HOLD = .45;   // seconds of still open palm before the app ring opens
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 function toScr(p){
   const vw = cam.videoWidth, vh = cam.videoHeight, s = Math.max(W / vw, H / vh);
@@ -896,7 +907,7 @@ function handle(dt){
   if (PH){
     const psz = dist(PH[0], PH[9]) || 1;
     if (palmPos && dist(palmPos, PH[9]) < psz * .35) palmT += dt; else { palmT = 0; palmPos = PH[9]; }
-    if (!ringOn && palmT > .45) showRing(PH[9][0], PH[9][1] - psz * .3);
+    if (!ringOn && palmT > PALM_HOLD) showRing(PH[9][0], PH[9][1] - psz * .3);
     if (ringOn){ ringAt(PH[9][0], PH[9][1] - psz * .3); ringKeep = 2.5; }
   } else {
     palmT = 0; palmPos = null;
@@ -916,7 +927,7 @@ function handle(dt){
     hx.strokeStyle = '#5ee0ff'; hx.lineWidth = 5; hx.stroke();
   }
   if (palmT > .05 && !ringOn && palmPos){
-    hx.beginPath(); hx.arc(palmPos[0], palmPos[1], size * .7, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, palmT / .9));
+    hx.beginPath(); hx.arc(palmPos[0], palmPos[1], size * .7, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, palmT / PALM_HOLD));
     hx.strokeStyle = '#5ee0ff'; hx.lineWidth = 6; hx.stroke();
   }
   return hands.map(h => h[8]);   // fingertips, for the pop game
@@ -1021,6 +1032,7 @@ function snapshot(){
 /* ---------- main loop ---------- */
 let prev = performance.now();
 function loop(now){
+  requestAnimationFrame(loop);   // booked first, so one bad frame cannot stop the app
   const dt = Math.min(.1, (now - prev) / 1000); prev = now;
   updCam(); track(now);
   const tips = handle(dt);
@@ -1034,13 +1046,19 @@ function loop(now){
     $('#dot').classList.toggle('ok', tips.length > 0);
     $('#chipT').textContent = (hl ? (sides ? 'Hands: ' + sides : 'Show your hand') + ` · ${fps} fps` : 'Hands off') + (motionOK && ori ? ' · Motion on' : ' · Motion off');
   }
-  requestAnimationFrame(loop);
 }
 /* finger touches also pop balloons */
 let touchTip = null;
 addEventListener('pointerdown', e => { if (mode === 'game') touchTip = [e.clientX, e.clientY]; });
 addEventListener('pointermove', e => { if (touchTip) touchTip = [e.clientX, e.clientY]; });
 addEventListener('pointerup', () => { touchTip = null; });
+
+/* ---------- keep the screen on (hand control means no touches) ---------- */
+let wakeLock = null;
+async function keepAwake(){
+  if (!('wakeLock' in navigator) || document.hidden || (wakeLock && !wakeLock.released)) return;
+  try { wakeLock = await navigator.wakeLock.request('screen'); } catch {}
+}
 
 /* ---------- start ---------- */
 $('#go').addEventListener('click', async () => {
@@ -1061,6 +1079,7 @@ $('#go').addEventListener('click', async () => {
   st('Loading hand tracking (about 8 MB)…');
   try { await loadHands(st); } catch { toast('Hand tracking failed to load. Finger taps still work'); }
   $('#start').remove();
+  keepAwake(); document.addEventListener('visibilitychange', keepAwake); document.addEventListener('pointerup', keepAwake);
   loadYT('aqz-KE-bpKQ'); loadWeather(); setInterval(loadWeather, 15 * 60 * 1000);
   layout(); requestAnimationFrame(loop);
   addEventListener('pagehide', saveLayout); document.addEventListener('visibilitychange', () => { if (document.hidden) saveLayout(); });
