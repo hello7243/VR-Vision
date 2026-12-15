@@ -99,6 +99,8 @@ button.sel{border-color:var(--acc);color:var(--acc)}
 #start p{color:#c3cce0;margin:0 0 14px;font-size:17px}
 #start ul{margin:0 0 22px;padding-left:20px;color:#c3cce0}
 #go{width:100%;min-height:58px;font-size:19px;background:var(--acc);color:#001018;border:0}
+#pw{width:100%;min-height:54px;margin:0 0 14px;padding:0 16px;font-size:18px;color:#fff;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.22);border-radius:16px;box-sizing:border-box}
+#pw[hidden]{display:none}
 #st{margin-top:14px;font-size:15px;color:#9fe9ff;min-height:22px}
 </style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
@@ -159,6 +161,7 @@ button.sel{border-color:var(--acc);color:var(--acc)}
       <li>Hold the phone in one hand, keep your other hand in front of the back camera</li>
       <li>Good light makes hand tracking much better</li>
     </ul>
+    <input id="pw" type="password" placeholder="Server password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" hidden>
     <button id="go">Start</button>
     <div id="st"></div>
   </div>
@@ -815,21 +818,21 @@ const VMCFG = (() => {
   try {
     const h = new URLSearchParams(location.hash.slice(1));
     if (h.get('vm') === 'off'){ localStorage.removeItem('skvm'); history.replaceState(null, '', location.pathname + location.search); return null; }
-    if (h.get('vm') && h.get('k')){ c = {vm: h.get('vm'), k: h.get('k')}; localStorage.setItem('skvm', JSON.stringify(c)); history.replaceState(null, '', location.pathname + location.search); }
-    else c = JSON.parse(localStorage.getItem('skvm') || 'null');
+    if (h.get('vm')){ c = {vm: h.get('vm')}; localStorage.setItem('skvm', JSON.stringify(c)); history.replaceState(null, '', location.pathname + location.search); }
+    else { c = JSON.parse(localStorage.getItem('skvm') || 'null'); if (c && 'k' in c){ c = {vm: c.vm}; localStorage.setItem('skvm', JSON.stringify(c)); } }   // old links stored a key: drop it
   } catch {}
-  return c && /^[a-z0-9.-]+$/i.test(c.vm || '') && /^[a-z0-9]+$/i.test(c.k || '') ? c : null;
+  return c && /^[a-z0-9.-]+$/i.test(c.vm || '') ? {vm: c.vm} : null;
 })();
-const rmt = {on: false, ws: null, busy: false, id: 0, sent: new Map(), rtt: 0, lastRx: 0, lastTx: 0, lastTry: 0, enc: false};
+const rmt = {pw: '', on: false, ws: null, busy: false, id: 0, sent: new Map(), rtt: 0, lastRx: 0, lastTx: 0, lastTry: 0, enc: false};
 let started = false, localLoading = false;
 const cap = document.createElement('canvas'), capx = cap.getContext('2d');
 function connectRemote(){
   return new Promise(resolve => {
-    if (!VMCFG || rmt.busy) return resolve(false);
+    if (!VMCFG || !rmt.pw || rmt.busy) return resolve(false);
     rmt.busy = true; rmt.lastTry = performance.now();
     let done = false, ws;
     const fin = ok => { if (done) return; done = true; rmt.busy = false; if (!ok){ try { ws && ws.close(); } catch {} } resolve(ok); };
-    try { ws = new WebSocket(`wss://${VMCFG.vm}/?k=${encodeURIComponent(VMCFG.k)}`); } catch { return fin(false); }
+    try { ws = new WebSocket(`wss://${VMCFG.vm}/?k=${encodeURIComponent(rmt.pw)}`); } catch { return fin(false); }
     ws.binaryType = 'arraybuffer';
     const t0 = performance.now();
     ws.onopen = () => ws.send('ping');
@@ -1160,15 +1163,20 @@ async function keepAwake(){
 }
 
 /* ---------- start ---------- */
+const pwEl = $('#pw'); let skipServer = false;
+if (VMCFG){ pwEl.hidden = false; pwEl.addEventListener('keydown', e => { if (e.key === 'Enter') $('#go').click(); }); }
 $('#go').addEventListener('click', async () => {
   const stEl = $('#st'), st = t => stEl.textContent = t;
+  const pw = VMCFG ? pwEl.value : '';
+  if (VMCFG && !pw && !skipServer){ st('Type the server password above. Or tap Start again to use on-phone tracking.'); skipServer = true; pwEl.focus(); return; }
+  if (pw) skipServer = false;
   $('#go').disabled = true;
   try {
     if (window.DeviceOrientationEvent && typeof DeviceOrientationEvent.requestPermission === 'function')
       motionOK = (await DeviceOrientationEvent.requestPermission()) === 'granted';
     else motionOK = 'DeviceOrientationEvent' in window;
   } catch { motionOK = false; }
-  try {
+  if (!cam.srcObject) try {
     st('Opening camera…');
     const s = await navigator.mediaDevices.getUserMedia({audio: false, video: {facingMode: {ideal: 'environment'}, width: {ideal: LITE ? 640 : 1280}, height: {ideal: LITE ? 480 : 720}, frameRate: {ideal: 30, max: 30}}});
     cam.srcObject = s; await cam.play();
@@ -1176,7 +1184,11 @@ $('#go').addEventListener('click', async () => {
     st('Camera blocked. Allow camera access for this site in your browser settings, then tap Start again.'); $('#go').disabled = false; return;
   }
   let remoteOK = false;
-  if (VMCFG){ st('Connecting to your server…'); remoteOK = await connectRemote(); if (!remoteOK) toast('Server unreachable, using on-phone tracking', 4000); }
+  if (VMCFG && pw){
+    st('Connecting to your server…'); rmt.pw = pw; remoteOK = await connectRemote();
+    pwEl.value = '';
+    if (!remoteOK){ rmt.pw = ''; st('Wrong password, or the server is not reachable. Type it again and tap Start, or leave it empty and tap Start to use on-phone tracking.'); $('#go').disabled = false; pwEl.focus(); return; }
+  }
   if (!remoteOK){
   st('Loading hand tracking (about 8 MB)…');
   try { await loadHands(st); } catch (e) { toast('Hand tracking failed: ' + String(e && e.message || e).slice(0, 140) + '. Finger taps still work', 15000); }
