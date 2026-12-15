@@ -823,7 +823,7 @@ const VMCFG = (() => {
   } catch {}
   return c && /^[a-z0-9.-]+$/i.test(c.vm || '') ? {vm: c.vm} : null;
 })();
-const rmt = {pw: '', on: false, ws: null, busy: false, id: 0, sent: new Map(), rtt: 0, lastRx: 0, lastTx: 0, lastTry: 0, enc: false};
+const rmt = {base: 300, ping: 0, pingT: 0, pw: '', on: false, ws: null, busy: false, id: 0, sent: new Map(), rtt: 0, lastRx: 0, lastTx: 0, lastTry: 0, enc: false};
 let started = false, localLoading = false;
 const cap = document.createElement('canvas'), capx = cap.getContext('2d');
 function connectRemote(){
@@ -839,7 +839,7 @@ function connectRemote(){
     ws.onerror = () => fin(false);
     ws.onclose = () => { if (rmt.ws === ws){ rmt.on = false; rmt.ws = null; } fin(false); };
     ws.onmessage = e => {
-      if (e.data === 'pong'){ rmt.ws = ws; rmt.rtt = performance.now() - t0; rmt.on = true; rmt.lastRx = rmt.lastTx = performance.now(); rmt.sent.clear(); fin(true); return; }
+      if (e.data === 'pong'){ if (done){ rmt.ping = performance.now() - rmt.pingT; return; } rmt.ws = ws; rmt.rtt = performance.now() - t0; rmt.on = true; rmt.lastRx = rmt.lastTx = performance.now(); rmt.sent.clear(); fin(true); return; }
       onRemote(e.data);
     };
     setTimeout(() => fin(false), 7000);
@@ -848,7 +848,7 @@ function connectRemote(){
 function onRemote(txt){
   let d; try { d = JSON.parse(txt); } catch { return; }
   const now = performance.now(), t = rmt.sent.get(d.id);
-  if (t) rmt.rtt = rmt.rtt * .8 + (now - t) * .2;
+  if (t){ rmt.rtt = rmt.rtt * .8 + (now - t) * .2; rmt.base = Math.min(now - t, rmt.base + .3); }   // base = the connection's normal (best-case) delay
   for (const k of rmt.sent.keys()){ if (k <= d.id) rmt.sent.delete(k); else break; }
   rmt.lastRx = now; res = {landmarks: d.landmarks || [], handednesses: d.handednesses || []}; frames++;
 }
@@ -860,11 +860,14 @@ function remoteLost(why){
 function sendRemote(now){
   const ws = rmt.ws;
   if (!ws || ws.readyState !== 1) return remoteLost('Server connection lost');
-  if (rmt.sent.size && now - rmt.lastRx > 3000) return remoteLost('Server not answering');
-  if (now - rmt.lastTx < 33 || ws.bufferedAmount > 60000 || rmt.enc) return;
+  if (rmt.lastTx > rmt.lastRx && now - rmt.lastRx > 3000) return remoteLost('Server not answering');
+  if (rmt.sent.size && now - rmt.sent.values().next().value > 800) rmt.sent.clear();   // very old = lost
+  // allow just enough unanswered frames to keep ~20/s flowing at the normal delay, never more (so delay can't pile up)
+  if (rmt.sent.size >= Math.max(3, Math.min(8, Math.ceil(rmt.base / 50) + 1))) return;
+  if (now - rmt.lastTx < 40 || ws.bufferedAmount > 30000 || rmt.enc) return;
   const vw = cam.videoWidth, vh = cam.videoHeight; if (!vw) return;
   lastT = cam.currentTime; rmt.lastTx = now;
-  const w = 320, h = Math.round(w * vh / vw);
+  const w = 256, h = Math.round(w * vh / vw);
   if (cap.width !== w || cap.height !== h){ cap.width = w; cap.height = h; }
   capx.drawImage(cam, 0, 0, w, h);
   const id = ++rmt.id; rmt.enc = true;
@@ -877,7 +880,7 @@ function sendRemote(now){
       if (rmt.sent.size > 120) rmt.sent.delete(rmt.sent.keys().next().value);
       rmt.sent.set(id, performance.now()); ws.send(out);
     }, () => { rmt.enc = false; });
-  }, 'image/jpeg', .6);
+  }, 'image/jpeg', .5);
 }
 function track(now){
   if (handsPaused || cam.readyState < 2 || cam.currentTime === lastT) return;
@@ -1145,7 +1148,8 @@ function loop(now){
   if (now - fpsT > 1000){
     fps = frames; frames = 0; fpsT = now;
     $('#dot').classList.toggle('ok', tips.length > 0);
-    $('#chipT').textContent = (hl || rmt.on ? (sides ? 'Hands: ' + sides : 'Show your hand') + ` · ${fps} fps` + (rmt.on ? ` · server ${Math.round(rmt.rtt)} ms` : '') : 'Hands off') + (motionOK && ori ? ' · Motion on' : ' · Motion off');
+    $('#chipT').textContent = (hl || rmt.on ? (sides ? 'Hands: ' + sides : 'Show your hand') + ` · ${fps} fps` + (rmt.on ? ` · ${Math.round(rmt.rtt)} ms (ping ${Math.round(rmt.ping)})` : '') : 'Hands off') + (motionOK && ori ? ' · Motion on' : ' · Motion off');
+    if (rmt.on && rmt.ws && rmt.ws.readyState === 1 && now - rmt.pingT > 2000){ rmt.pingT = now; rmt.ws.send('ping'); }
     if (VMCFG && started && !rmt.on && !rmt.busy && now - rmt.lastTry > 15000) connectRemote().then(ok => { if (ok) toast('Server tracking is back on'); });
   }
 }
