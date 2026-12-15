@@ -807,8 +807,79 @@ async function loadHands(st){
   }
 }
 let handsPaused = false;
+/* ---------- optional remote hand tracking on your own server ----------
+   Open the page once with  #vm=<server host>&k=<key>  and the phone remembers it.  #vm=off forgets it.
+   Frames are sent as small JPEGs; only finger points come back. If the server stops answering we use the phone. */
+const VMCFG = (() => {
+  let c = null;
+  try {
+    const h = new URLSearchParams(location.hash.slice(1));
+    if (h.get('vm') === 'off'){ localStorage.removeItem('skvm'); history.replaceState(null, '', location.pathname + location.search); return null; }
+    if (h.get('vm') && h.get('k')){ c = {vm: h.get('vm'), k: h.get('k')}; localStorage.setItem('skvm', JSON.stringify(c)); history.replaceState(null, '', location.pathname + location.search); }
+    else c = JSON.parse(localStorage.getItem('skvm') || 'null');
+  } catch {}
+  return c && /^[a-z0-9.-]+$/i.test(c.vm || '') && /^[a-z0-9]+$/i.test(c.k || '') ? c : null;
+})();
+const rmt = {on: false, ws: null, busy: false, id: 0, sent: new Map(), rtt: 0, lastRx: 0, lastTx: 0, lastTry: 0, enc: false};
+let started = false, localLoading = false;
+const cap = document.createElement('canvas'), capx = cap.getContext('2d');
+function connectRemote(){
+  return new Promise(resolve => {
+    if (!VMCFG || rmt.busy) return resolve(false);
+    rmt.busy = true; rmt.lastTry = performance.now();
+    let done = false, ws;
+    const fin = ok => { if (done) return; done = true; rmt.busy = false; if (!ok){ try { ws && ws.close(); } catch {} } resolve(ok); };
+    try { ws = new WebSocket(`wss://${VMCFG.vm}/?k=${encodeURIComponent(VMCFG.k)}`); } catch { return fin(false); }
+    ws.binaryType = 'arraybuffer';
+    const t0 = performance.now();
+    ws.onopen = () => ws.send('ping');
+    ws.onerror = () => fin(false);
+    ws.onclose = () => { if (rmt.ws === ws){ rmt.on = false; rmt.ws = null; } fin(false); };
+    ws.onmessage = e => {
+      if (e.data === 'pong'){ rmt.ws = ws; rmt.rtt = performance.now() - t0; rmt.on = true; rmt.lastRx = rmt.lastTx = performance.now(); rmt.sent.clear(); fin(true); return; }
+      onRemote(e.data);
+    };
+    setTimeout(() => fin(false), 7000);
+  });
+}
+function onRemote(txt){
+  let d; try { d = JSON.parse(txt); } catch { return; }
+  const now = performance.now(), t = rmt.sent.get(d.id);
+  if (t) rmt.rtt = rmt.rtt * .8 + (now - t) * .2;
+  for (const k of rmt.sent.keys()){ if (k <= d.id) rmt.sent.delete(k); else break; }
+  rmt.lastRx = now; res = {landmarks: d.landmarks || [], handednesses: d.handednesses || []}; frames++;
+}
+function remoteLost(why){
+  rmt.on = false; try { rmt.ws && rmt.ws.close(); } catch {} rmt.ws = null; rmt.sent.clear();
+  toast(why + ', using on-phone tracking', 3500);
+  if (!hl && !localLoading){ localLoading = true; loadHands(() => {}).catch(() => {}).finally(() => localLoading = false); }
+}
+function sendRemote(now){
+  const ws = rmt.ws;
+  if (!ws || ws.readyState !== 1) return remoteLost('Server connection lost');
+  if (rmt.sent.size && now - rmt.lastRx > 3000) return remoteLost('Server not answering');
+  if (now - rmt.lastTx < 33 || ws.bufferedAmount > 60000 || rmt.enc) return;
+  const vw = cam.videoWidth, vh = cam.videoHeight; if (!vw) return;
+  lastT = cam.currentTime; rmt.lastTx = now;
+  const w = 320, h = Math.round(w * vh / vw);
+  if (cap.width !== w || cap.height !== h){ cap.width = w; cap.height = h; }
+  capx.drawImage(cam, 0, 0, w, h);
+  const id = ++rmt.id; rmt.enc = true;
+  cap.toBlob(b => {
+    if (!b){ rmt.enc = false; return; }
+    b.arrayBuffer().then(ab => {
+      rmt.enc = false;
+      if (!rmt.on || ws.readyState !== 1) return;
+      const out = new Uint8Array(4 + ab.byteLength); new DataView(out.buffer).setUint32(0, id); out.set(new Uint8Array(ab), 4);
+      if (rmt.sent.size > 120) rmt.sent.delete(rmt.sent.keys().next().value);
+      rmt.sent.set(id, performance.now()); ws.send(out);
+    }, () => { rmt.enc = false; });
+  }, 'image/jpeg', .6);
+}
 function track(now){
-  if (handsPaused || !hl || cam.readyState < 2 || cam.currentTime === lastT) return;
+  if (handsPaused || cam.readyState < 2 || cam.currentTime === lastT) return;
+  if (rmt.on) return sendRemote(now);
+  if (!hl) return;
   if (usingCPU && (detN++ & 1)) return;   // CPU mode: track every other frame so the screens stay smooth
   lastT = cam.currentTime;
   try { res = hl.detectForVideo(cam, now); frames++; } catch {}
@@ -1071,7 +1142,8 @@ function loop(now){
   if (now - fpsT > 1000){
     fps = frames; frames = 0; fpsT = now;
     $('#dot').classList.toggle('ok', tips.length > 0);
-    $('#chipT').textContent = (hl ? (sides ? 'Hands: ' + sides : 'Show your hand') + ` · ${fps} fps` : 'Hands off') + (motionOK && ori ? ' · Motion on' : ' · Motion off');
+    $('#chipT').textContent = (hl || rmt.on ? (sides ? 'Hands: ' + sides : 'Show your hand') + ` · ${fps} fps` + (rmt.on ? ` · server ${Math.round(rmt.rtt)} ms` : '') : 'Hands off') + (motionOK && ori ? ' · Motion on' : ' · Motion off');
+    if (VMCFG && started && !rmt.on && !rmt.busy && now - rmt.lastTry > 15000) connectRemote().then(ok => { if (ok) toast('Server tracking is back on'); });
   }
 }
 /* finger touches also pop balloons */
@@ -1103,9 +1175,13 @@ $('#go').addEventListener('click', async () => {
   } catch {
     st('Camera blocked. Allow camera access for this site in your browser settings, then tap Start again.'); $('#go').disabled = false; return;
   }
+  let remoteOK = false;
+  if (VMCFG){ st('Connecting to your server…'); remoteOK = await connectRemote(); if (!remoteOK) toast('Server unreachable, using on-phone tracking', 4000); }
+  if (!remoteOK){
   st('Loading hand tracking (about 8 MB)…');
   try { await loadHands(st); } catch (e) { toast('Hand tracking failed: ' + String(e && e.message || e).slice(0, 140) + '. Finger taps still work', 15000); }
-  $('#start').remove();
+  }
+  $('#start').remove(); started = true;
   keepAwake(); document.addEventListener('visibilitychange', keepAwake); document.addEventListener('pointerup', keepAwake);
   loadYT('aqz-KE-bpKQ'); loadWeather(); setInterval(loadWeather, 15 * 60 * 1000);
   layout(); requestAnimationFrame(loop);
