@@ -83,9 +83,10 @@ button.flash{transform:scale(.92);background:var(--acc);color:#001018}
 .key.wide{min-width:200px;font-size:18px}
 .kgo{background:var(--acc);color:#001018}
 .rbu{font-size:15px;color:#aeb8d0;margin:0 0 8px;padding:0 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rbp{padding:30px}
 .rbbox{height:auto;line-height:0}
 .rbc{display:block;width:100%;aspect-ratio:800/560;background:#fff}
-.rbdot{position:absolute;display:none;width:30px;height:30px;margin:-15px 0 0 -15px;border-radius:50%;border:3px solid #5ee0ff;background:rgba(94,224,255,.25);pointer-events:none;transition:transform .12s}
+.rbdot{position:absolute;display:none;width:30px;height:30px;margin:-15px 0 0 -15px;border-radius:50%;border:3px solid #5ee0ff;background:conic-gradient(rgba(94,224,255,.75) calc(var(--p,0) * 360deg), rgba(94,224,255,.22) 0);pointer-events:none;transition:transform .12s}
 .rbdot.tap{transform:scale(1.7);background:rgba(94,224,255,.6)}
 .rbmsg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:24px;text-align:center;line-height:1.35;font-size:24px;color:#fff;background:rgba(5,7,12,.82)}
 .krow button:not(.key){min-height:56px}
@@ -282,7 +283,7 @@ const rb = makePanel(`
   <div class="wbar"><button data-act="rbBack">◀</button><button data-act="rbFwd">▶</button><button data-act="rbReload">⟳</button><button data-act="rbUp">▲ Up</button><button data-act="rbDown">▼ Down</button><button data-act="rbUrl">🔎 Address</button><button data-act="rbType">⌨ Type</button><button data-act="rbClose">Close</button></div>
   <div class="rbu">Real browser</div>
   <div class="wbox rbbox"><canvas class="rbc" width="${RBW}" height="${RBH}"></canvas><div class="rbdot"></div><div class="rbmsg">Starting the browser on your server…</div></div>
-  <div class="wlinks">${[['Google', 'https://www.google.com'], ['YouTube', 'https://www.youtube.com'], ['Instagram', 'https://www.instagram.com'], ['X', 'https://x.com'], ['Facebook', 'https://www.facebook.com'], ['Gmail', 'https://mail.google.com']]
+  <div class="wlinks">${[['Google', 'https://www.google.com/?hl=en'], ['YouTube', 'https://www.youtube.com'], ['Instagram', 'https://www.instagram.com'], ['X', 'https://x.com'], ['Facebook', 'https://www.facebook.com'], ['Gmail', 'https://mail.google.com']]
     .map(([n, u]) => `<button data-act="rbGo" data-u="${u}">${n}</button>`).join('')}</div>`, 760, 'rbp', 1300);
 rb.element.hidden = true;
 const rbc = q(rb, '.rbc'), rbx = rbc.getContext('2d'), rbDot = q(rb, '.rbdot'), rbMsg = q(rb, '.rbmsg'), rbUrlEl = q(rb, '.rbu');
@@ -326,7 +327,8 @@ function rbDotAt(loc){
   rbDot.style.display = 'block'; rbDot.style.left = loc[0] / RBW * 100 + '%'; rbDot.style.top = loc[1] / RBH * 100 + '%';
 }
 /* every frame: show the pointer on the page, and scroll while you pinch and drag on it */
-function rbTrack(){
+let rbDw = {x: -999, y: -999, t: 0, done: false};
+function rbTrack(dt, pointing){
   if (rb.element.hidden){ rbG = null; return; }
   const now = performance.now();
   if (rbG){
@@ -343,6 +345,15 @@ function rbTrack(){
   const loc = !pinching && cur.on ? rbLoc(cur.x, cur.y) : null;
   rbDotAt(loc);
   if (loc && now - rbMoveT > 100){ rbMoveT = now; rbSend({t: 'move', x: loc[0], y: loc[1]}); }
+  // point-and-hold on the page = click (the ring fills while you hold still)
+  if (loc && pointing){
+    if (Math.hypot(loc[0] - rbDw.x, loc[1] - rbDw.y) > 35) rbDw = {x: loc[0], y: loc[1], t: 0, done: false};
+    else if (!rbDw.done){
+      rbDw.t += dt;
+      if (rbDw.t > .7){ rbDw.done = true; rbSend({t: 'click', x: rbDw.x, y: rbDw.y}); rbDot.classList.add('tap'); setTimeout(() => rbDot.classList.remove('tap'), 220); }
+    }
+    rbDot.style.setProperty('--p', rbDw.done ? 0 : Math.min(1, rbDw.t / .7));
+  } else { rbDw.t = 0; rbDw.done = false; rbDw.x = rbDw.y = -999; rbDot.style.setProperty('--p', 0); }
 }
 function rbPinchStart(){
   const ref = curHist.find(h => performance.now() - h.t < 160) || curHist[0] || cur;   // where you were aiming just before your fingers closed
@@ -1118,7 +1129,7 @@ function handle(dt){
   const over = !pinching && mode === 'ui' && !hoverEl && panelAt(cur.x, cur.y);
   for (const o of panels) o.element.classList.toggle('aim', o === over || (drag && drag.o === o));
 
-  rbTrack();
+  rbTrack(dt, pointing);
   // point-and-hold to click
   if (pointing && !pinching && hoverEl && hoverEl !== dwellDone){
     if (hoverEl === dwellEl) dwellT += dt; else { dwellEl = hoverEl; dwellT = 0; }
@@ -1299,6 +1310,10 @@ $('#go').addEventListener('click', async () => {
   if (VMCFG && !pw && !skipServer){ st('Type the server password above. Or tap Start again to use on-phone tracking.'); skipServer = true; pwEl.focus(); return; }
   if (pw) skipServer = false;
   $('#go').disabled = true;
+  if (LITE) try {   // Android: fullscreen + landscape, so panels stay upright when the phone is in a VR holder
+    Promise.resolve(document.documentElement.requestFullscreen && document.documentElement.requestFullscreen({navigationUI: 'hide'}))
+      .then(() => screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape')).catch(() => {});
+  } catch {}
   try {
     if (window.DeviceOrientationEvent && typeof DeviceOrientationEvent.requestPermission === 'function')
       motionOK = (await DeviceOrientationEvent.requestPermission()) === 'granted';
