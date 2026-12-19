@@ -80,8 +80,14 @@ button.flash{transform:scale(.92);background:var(--acc);color:#001018}
 @keyframes blink{50%{opacity:0}}
 .krow{display:flex;gap:6px;justify-content:center;margin-bottom:6px}
 .key{min-width:62px;min-height:62px;padding:0;font-size:24px;border-radius:14px}
-.key.wide{min-width:260px;font-size:18px}
+.key.wide{min-width:200px;font-size:18px}
 .kgo{background:var(--acc);color:#001018}
+.rbu{font-size:15px;color:#aeb8d0;margin:0 0 8px;padding:0 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rbbox{height:auto;line-height:0}
+.rbc{display:block;width:100%;aspect-ratio:800/560;background:#fff}
+.rbdot{position:absolute;display:none;width:30px;height:30px;margin:-15px 0 0 -15px;border-radius:50%;border:3px solid #5ee0ff;background:rgba(94,224,255,.25);pointer-events:none;transition:transform .12s}
+.rbdot.tap{transform:scale(1.7);background:rgba(94,224,255,.6)}
+.rbmsg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:24px;text-align:center;line-height:1.35;font-size:24px;color:#fff;background:rgba(5,7,12,.82)}
 .krow button:not(.key){min-height:56px}
 #menu h3{margin:4px 0 0;font-size:15px;color:#aab4cc;font-weight:600}
 .row{display:flex;gap:8px;flex-wrap:wrap}
@@ -248,12 +254,111 @@ const web = makePanel(`
   <div class="wlinks">${[['Wikipedia','https://en.m.wikipedia.org/wiki/Virtual_reality'],['Maps','https://maps.google.com/maps?q=Coimbatore&output=embed'],['OpenStreetMap','https://www.openstreetmap.org/export/embed.html?bbox=76.90,10.98,77.02,11.06&layer=mapnik'],['Hacker News','https://news.ycombinator.com/'],['Example','https://example.com/']]
     .map(([n, u]) => `<button data-act="wGo" data-u="${u}">${n}</button>`).join('')}</div>`, 720, 'webp', 1300);
 web.element.hidden = true;
-const KROWS = ['1234567890', 'qwertyuiop', 'asdfghjkl', 'zxcvbnm'];
+const ABC = ['1234567890', 'qwertyuiop', "asdfghjkl'", 'zxcvbnm,'];
+const SYM = ['!@#$%^&*()', '-_=+[]{}\\|', ';:"<>?~`./', "',.@#$%&"];
+let kLayer = 'abc', kShift = 0, kMode = 'web';   // kShift: 0 off, 1 next letter, 2 caps lock. kMode: web | rbUrl (typing an address) | live (typing into the real browser)
+const kcKey = '<button class="key kc" data-act="key" data-k=""></button>';
 const kb = makePanel(`<div class="kout"><span class="ktext"></span><i class="kcar"></i></div>
-  ${KROWS.map(r => `<div class="krow">${[...r].map(c => `<button class="key" data-act="key" data-k="${c}">${c}</button>`).join('')}</div>`).join('')}
-  <div class="krow"><button class="key" data-act="key" data-k=".">.</button><button class="key" data-act="key" data-k="/">/</button><button class="key wide" data-act="key" data-k=" ">space</button><button class="key" data-act="key" data-k="-">-</button><button class="key" data-act="bksp">⌫</button></div>
-  <div class="krow"><button data-act="kClear">Clear</button><button data-act="kGo" class="kgo">Search / Go</button><button data-act="kYT">Play YT link</button><button data-act="kStock">Stock chart</button><button data-act="kClose">Close</button></div>`, 760, 'kbp', 1350);
-kb.element.hidden = true;
+  <div class="kkeys">
+    ${[0, 1, 2].map(() => `<div class="krow">${kcKey.repeat(10)}</div>`).join('')}
+    <div class="krow"><button class="key ksh" data-act="kShift">⇧</button>${kcKey.repeat(8)}</div>
+    <div class="krow"><button class="key kly" data-act="kLayer">?123</button><button class="key" data-act="key" data-k="@">@</button><button class="key" data-act="key" data-k=".">.</button><button class="key" data-act="key" data-k="/">/</button><button class="key wide" data-act="key" data-k=" ">space</button><button class="key" data-act="key" data-k="-">-</button><button class="key" data-act="key" data-k="_">_</button><button class="key" data-act="bksp">⌫</button></div>
+  </div>
+  <div class="krow"><button data-act="kClear">Clear</button><button data-act="kGo" class="kgo">↵ Enter / Go</button><button data-act="kTab">Tab</button><button data-act="kClose">Close</button></div>
+  <div class="krow"><button data-act="kYT">Play YT link</button><button data-act="kStock">Stock chart</button></div>`, 760, 'kbp', 1350);
+/* labels are changed in place (never rebuilt), so a key under your finger is not "pressed again" by the point-and-hold */
+function kbLabels(){
+  const L = kLayer === 'abc' ? ABC : SYM, up = kLayer === 'abc' && kShift > 0, ks = kb.element.querySelectorAll('.kkeys .kc');
+  let i = 0;
+  for (const r of L) for (const c of r){ const b = ks[i++], ch = up ? c.toUpperCase() : c; b.dataset.k = ch; b.textContent = ch; }
+  q(kb, '.ksh').textContent = kLayer === 'sym' ? '·' : kShift === 2 ? '⇪' : kShift === 1 ? '⬆' : '⇧';
+  q(kb, '.kly').textContent = kLayer === 'abc' ? '?123' : 'abc';
+}
+kbLabels(); kb.element.hidden = true;
+/* ---------- real browser: Chromium runs on your own server and is streamed in; your gestures drive it ---------- */
+const RBW = 800, RBH = 560;
+const rb = makePanel(`
+  <div class="grab"></div>
+  <div class="wbar"><button data-act="rbBack">◀</button><button data-act="rbFwd">▶</button><button data-act="rbReload">⟳</button><button data-act="rbUp">▲ Up</button><button data-act="rbDown">▼ Down</button><button data-act="rbUrl">🔎 Address</button><button data-act="rbType">⌨ Type</button><button data-act="rbClose">Close</button></div>
+  <div class="rbu">Real browser</div>
+  <div class="wbox rbbox"><canvas class="rbc" width="${RBW}" height="${RBH}"></canvas><div class="rbdot"></div><div class="rbmsg">Starting the browser on your server…</div></div>
+  <div class="wlinks">${[['Google', 'https://www.google.com'], ['YouTube', 'https://www.youtube.com'], ['Instagram', 'https://www.instagram.com'], ['X', 'https://x.com'], ['Facebook', 'https://www.facebook.com'], ['Gmail', 'https://mail.google.com']]
+    .map(([n, u]) => `<button data-act="rbGo" data-u="${u}">${n}</button>`).join('')}</div>`, 760, 'rbp', 1300);
+rb.element.hidden = true;
+const rbc = q(rb, '.rbc'), rbx = rbc.getContext('2d'), rbDot = q(rb, '.rbdot'), rbMsg = q(rb, '.rbmsg'), rbUrlEl = q(rb, '.rbu');
+let rbWS = null, rbQueue = [], rbMoveT = 0, rbG = null;
+function rbSay(t){ rbMsg.textContent = t || ''; rbMsg.style.display = t ? 'flex' : 'none'; }
+function rbSend(o){
+  if (rbWS && rbWS.readyState === 1) rbWS.send(JSON.stringify(o));
+  else if (rbWS && rbWS.readyState === 0 && rbQueue.length < 20) rbQueue.push(o);
+}
+function rbConnect(){
+  if (rbWS && rbWS.readyState <= 1) return true;
+  if (typeof VMCFG === 'undefined' || !VMCFG || !rmt.pw){ toast('The real browser needs your server. Reload, enter the password and tap Start.', 5000); return false; }
+  const ws = rbWS = new WebSocket(`wss://${VMCFG.vm}/?m=b&k=${encodeURIComponent(rmt.pw)}`);
+  rbSay('Starting the browser on your server…');
+  ws.onopen = () => { for (const o of rbQueue.splice(0)) ws.send(JSON.stringify(o)); };
+  ws.onmessage = async e => {
+    if (typeof e.data === 'string'){
+      let d; try { d = JSON.parse(e.data); } catch { return; }
+      if (d.t === 'url') rbUrlEl.textContent = d.url; else if (d.t === 'error') rbSay(d.msg);
+      return;
+    }
+    try { const bmp = await createImageBitmap(e.data); rbx.drawImage(bmp, 0, 0, RBW, RBH); bmp.close(); rbSay(''); } catch {}
+    if (ws.readyState === 1) ws.send('{"t":"ack"}');
+  };
+  ws.onclose = () => { if (rbWS === ws){ rbWS = null; if (!rb.element.hidden) rbSay('Disconnected. Tap ⟳ to reconnect.'); } };
+  return true;
+}
+function rbNav(u){ if (rbConnect()) rbSend({t: 'nav', url: u}); }
+/* screen point -> pixel in the browser frame (or null if you are not aiming at the browser picture) */
+function rbLoc(x, y){
+  if (rb.element.hidden) return null;
+  if (document.elementFromPoint(x, y) !== rbc) return null;
+  const loc = onPanel(rb, x, y); if (!loc) return null;
+  const pe = rb.element, wb = rbc.parentElement;
+  const ex = loc.x + pe.offsetWidth / 2, ey = pe.offsetHeight / 2 - loc.y;
+  const px = (ex - wb.offsetLeft - rbc.offsetLeft) / rbc.offsetWidth * RBW, py = (ey - wb.offsetTop - rbc.offsetTop) / rbc.offsetHeight * RBH;
+  return px < 0 || py < 0 || px > RBW || py > RBH ? null : [px, py];
+}
+function rbDotAt(loc){
+  if (!loc){ rbDot.style.display = 'none'; return; }
+  rbDot.style.display = 'block'; rbDot.style.left = loc[0] / RBW * 100 + '%'; rbDot.style.top = loc[1] / RBH * 100 + '%';
+}
+/* every frame: show the pointer on the page, and scroll while you pinch and drag on it */
+function rbTrack(){
+  if (rb.element.hidden){ rbG = null; return; }
+  const now = performance.now();
+  if (rbG){
+    const loc = rbLoc(cur.x, cur.y);
+    if (loc){
+      if (!rbG.moved && Math.hypot(loc[0] - rbG.x0, loc[1] - rbG.y0) > 28){ rbG.moved = true; rbG.lx = loc[0]; rbG.ly = loc[1]; }
+      else if (rbG.moved && now - rbG.ts > 60){
+        rbSend({t: 'wheel', x: rbG.x0, y: rbG.y0, dx: -(loc[0] - rbG.lx) * 1.4, dy: -(loc[1] - rbG.ly) * 1.4});
+        rbG.lx = loc[0]; rbG.ly = loc[1]; rbG.ts = now;
+      }
+    }
+    rbDotAt(loc || [rbG.x0, rbG.y0]); return;
+  }
+  const loc = !pinching && cur.on ? rbLoc(cur.x, cur.y) : null;
+  rbDotAt(loc);
+  if (loc && now - rbMoveT > 100){ rbMoveT = now; rbSend({t: 'move', x: loc[0], y: loc[1]}); }
+}
+function rbPinchStart(){
+  const ref = curHist.find(h => performance.now() - h.t < 160) || curHist[0] || cur;   // where you were aiming just before your fingers closed
+  const loc = rbLoc(ref.x, ref.y) || rbLoc(cur.x, cur.y);
+  if (!loc) return false;
+  rbG = {t0: performance.now(), x0: loc[0], y0: loc[1], lx: loc[0], ly: loc[1], moved: false, ts: 0};
+  rbDotAt(loc); return true;
+}
+function rbPinchEnd(){
+  if (!rbG) return;
+  if (!rbG.moved && performance.now() - rbG.t0 < 1000){
+    rbSend({t: 'click', x: rbG.x0, y: rbG.y0});
+    rbDot.classList.add('tap'); setTimeout(() => rbDot.classList.remove('tap'), 220);
+  }
+  rbG = null;
+}
 const PLAYLISTS = [['Top Hits', '37i9dQZF1DXcBWIGoYBM5M'], ['Top 50 India', '37i9dQZEVXbLZ52XmnySJg'], ['Top 50 Global', '37i9dQZEVXbMDoHDwVN2tF'], ['Lofi beats', '37i9dQZF1DWWQRwui0ExPn']];
 const sp = makePanel(`
   <div class="wbar"><b style="font-size:22px;align-self:center;margin-right:auto;padding-left:6px">♫ Spotify</b><button data-act="flat" data-p="sp">👆 Touch</button><button data-act="spClose">Close</button></div>
@@ -658,19 +763,35 @@ const acts = {
   wBack: () => { if (webHist.length > 1){ webHist.pop(); openWeb(webHist[webHist.length - 1], false); } else toast('Nothing to go back to'); },
   wReload: () => { const f = q(web, '.wf'); if (f.src) f.src = f.src; },
   wClose: () => { web.element.hidden = true; },
-  ytHere: () => front(vid), webHere: () => { if (!webHist.length) openWeb('https://en.m.wikipedia.org/wiki/Main_Page'); front(web); },
+  ytHere: () => front(vid), webHere: () => { if (typeof rmt !== 'undefined' && rmt.on) return acts.rbHere(); if (!webHist.length) openWeb('https://en.m.wikipedia.org/wiki/Main_Page'); front(web); },
   spotify: () => { spInit(); front(sp); toast('First time: press 👆 Touch, then tap Spotify\'s play button with your finger'); },
   spToggle: () => spCtl ? spCtl.togglePlay() : toast('Spotify is still loading'),
   spBack: () => spCtl && spCtl.seek(Math.max(0, spPos - 15)), spFwd: () => spCtl && spCtl.seek(spPos + 15),
   spList: e => { const u = 'spotify:playlist:' + e.dataset.id; spCtl ? spCtl.loadUri(u) : (spQueued = u); },
   spClose: () => { sp.element.hidden = true; if (spCtl && !spPaused) spCtl.pause(); },
   maps: () => { openWeb(mapURL()); front(web); },
-  kb: () => front(kb, -.12), wxHere: () => { front(wx); $('#bWx').textContent = 'Hide weather'; },
+  kb: () => { kMode = 'web'; front(kb, -.12); }, wxHere: () => { front(wx); $('#bWx').textContent = 'Hide weather'; },
   worldT: () => setWorld(world === 'room' ? 'space' : 'room'),
   ext: e => { const w = window.open(e.dataset.u, '_blank'); if (!w) toast('Tap that icon with your finger to open it (it leaves SK Vision)'); },
-  key: e => { kText += e.dataset.k; kShow(); }, bksp: () => { kText = kText.slice(0, -1); kShow(); },
+  key: e => { const ch = e.dataset.k; if (kMode === 'live'){ rbSend({t: 'text', s: ch}); kText = (kText + ch).slice(-22); } else kText += ch; kShow(); if (kShift === 1){ kShift = 0; kbLabels(); } },
+  bksp: () => { if (kMode === 'live') rbSend({t: 'key', k: 'Backspace'}); kText = kText.slice(0, -1); kShow(); },
+  kShift: () => { kShift = (kShift + 1) % 3; kbLabels(); }, kLayer: () => { kLayer = kLayer === 'abc' ? 'sym' : 'abc'; kbLabels(); },
+  kTab: () => { if (kMode === 'live') rbSend({t: 'key', k: 'Tab'}); else toast('Tab works while typing into the real browser'); },
   kClear: () => { kText = ''; kShow(); }, kClose: () => { kb.element.hidden = true; },
-  kGo: () => { if (!kText.trim()) return toast('Type something first'); openWeb(kText.trim()); front(web); },
+  kGo: () => {
+    if (kMode === 'live'){ rbSend({t: 'key', k: 'Enter'}); kText = ''; kShow(); return; }
+    if (!kText.trim()) return toast('Type something first');
+    if (kMode === 'rbUrl'){ rbNav(kText.trim()); kText = ''; kShow(); kb.element.hidden = true; front(rb); return; }
+    openWeb(kText.trim()); front(web);
+  },
+  rbHere: () => { front(rb); rbConnect(); },
+  rbGo: e => { front(rb); rbNav(e.dataset.u); },
+  rbBack: () => rbSend({t: 'back'}), rbFwd: () => rbSend({t: 'fwd'}),
+  rbReload: () => { if (!rbConnect()) return; rbSend({t: 'reload'}); },
+  rbUp: () => rbSend({t: 'wheel', x: 400, y: 280, dx: 0, dy: -380}), rbDown: () => rbSend({t: 'wheel', x: 400, y: 280, dx: 0, dy: 380}),
+  rbUrl: () => { kMode = 'rbUrl'; kText = ''; kShow(); front(kb, -.12); toast('Type a website or a search, then tap ↵ Enter / Go', 3500); },
+  rbType: () => { kMode = 'live'; kText = ''; kShow(); front(kb, -.12); toast('Pinch a text box in the page first, then type here', 3500); },
+  rbClose: () => { rb.element.hidden = true; rbG = null; rbDotAt(null); if (rbWS) rbWS.close(); },
   kYT: () => { const id = parseId(kText); if (!id) return toast('Type or paste a YouTube link first'); loadYT(id); front(vid); toast('Tap the video once for sound'); },
   ringClose: () => hideRing(),
   psHere: () => { front(ps); if (!castV.srcObject) toast('Open the cast page on your Mac, then Menu → PS5 cast'); },
@@ -891,7 +1012,7 @@ function track(now){
   try { res = hl.detectForVideo(cam, now); frames++; } catch {}
 }
 
-const cur = {x: 0, y: 0, on: false};
+const cur = {x: 0, y: 0, on: false}, curHist = [];
 let pinching = false, hoverEl = null, pend = null;
 let palmT = 0, palmPos = null, palmLock = false, fistT = 0;
 let dwellEl = null, dwellT = 0, dwellDone = null;
@@ -915,6 +1036,7 @@ function pinchStart(size){
   pinching = true;
   const t = hoverEl || pick(cur.x, cur.y);        // sticky: use what you were aiming at before fingers closed
   if (t){ run(t); return; }
+  if (mode === 'ui' && rbPinchStart()) return;
   if (mode === 'draw'){
     const p = panelAt(cur.x, cur.y), loc = p && onPanel(p, cur.x, cur.y);
     stroke = loc ? {c: penColor, panel: p, pts: [loc]} : {c: penColor, pts: [penPoint(cur.x, cur.y, size)]};
@@ -928,7 +1050,7 @@ function pinchStart(size){
   if (p){ pend = {o: p, x: cur.x, y: cur.y, t: now, video: p === vid}; lastPinch = {o: p, t: now}; }
 }
 function pinchEnd(){
-  pinching = false;
+  pinching = false; rbPinchEnd();
   if (pend && !drag && pend.video && performance.now() - pend.t < 350) playTimer = setTimeout(() => acts.play(), 380);
   pend = null; stroke = null; endDrag();
 }
@@ -959,7 +1081,7 @@ function handle(dt){
   hands.sort((a, b) => (b.side === handCfg.pointer) - (a.side === handCfg.pointer));
   sides = hands.map(h => h.side).sort().join('+');
   if (!hands.length){
-    if (pinching) pinchEnd(); cur.on = false; palmT = 0; palmLock = false; dwellT = 0; setHover(null); sides = '';
+    if (pinching) pinchEnd(); cur.on = false; rbDotAt(null); palmT = 0; palmLock = false; dwellT = 0; setHover(null); sides = '';
     if (ringOn){ ringKeep -= dt; if (ringKeep <= 0) hideRing(); }
     for (const o of panels) o.element.classList.remove('aim');
     return [];
@@ -973,6 +1095,7 @@ function handle(dt){
   const tx = pointing ? P[8][0] : (P[4][0] + P[8][0]) / 2, ty = pointing ? P[8][1] : (P[4][1] + P[8][1]) / 2;
   if (!cur.on){ cur.x = tx; cur.y = ty; cur.on = true; }
   const k = pinching ? .4 : .55; cur.x += (tx - cur.x) * k; cur.y += (ty - cur.y) * k;
+  { const tn = performance.now(); curHist.push({t: tn, x: cur.x, y: cur.y}); while (curHist.length && tn - curHist[0].t > 400) curHist.shift(); }
 
   // pinch (looser than v1 so it catches easier)
   if (!pinching && pd < .33) pinchStart(size);
@@ -995,6 +1118,7 @@ function handle(dt){
   const over = !pinching && mode === 'ui' && !hoverEl && panelAt(cur.x, cur.y);
   for (const o of panels) o.element.classList.toggle('aim', o === over || (drag && drag.o === o));
 
+  rbTrack();
   // point-and-hold to click
   if (pointing && !pinching && hoverEl && hoverEl !== dwellDone){
     if (hoverEl === dwellEl) dwellT += dt; else { dwellEl = hoverEl; dwellT = 0; }
@@ -1040,7 +1164,7 @@ function handle(dt){
 /* ---------- remember layout (saved on this phone) ---------- */
 const LKEY = 'skv-layout-v1';
 let keepDraw = false; try { keepDraw = localStorage.getItem('skv-keepdraw') === '1'; } catch {}
-const NAMED = {vid, info, clock, wx, web, kb, stocks, sp, ps};
+const NAMED = {vid, info, clock, wx, web, rb, kb, stocks, sp, ps};
 for (const o of panels) if (o !== vid) o.element.insertAdjacentHTML('beforeend', '<div class="pctl"><button data-act="pSmall" aria-label="Smaller">−</button><button data-act="pBig" aria-label="Bigger">+</button></div>');
 let homeYaw = 0;
 const yawOf = v => Math.atan2(-v.x, -v.z);
@@ -1062,7 +1186,7 @@ function restoreLayout(){
   if (!L){ layout(); toast('Pinch Play to start, then tap 🔊 (bottom left) for sound'); return false; }
   for (const [k, v] of Object.entries(L.panels || {})){
     const o = NAMED[k]; if (!o || !v.p) continue;
-    o.userData.dist = v.d || o.userData.dist; o.position.copy(abs(v.p)); o.lookAt(0, 0, 0); o.element.hidden = !!v.h;
+    o.userData.dist = v.d || o.userData.dist; o.position.copy(abs(v.p)); o.lookAt(0, 0, 0); o.element.hidden = k === 'rb' ? true : !!v.h;
   }
   $('#bWx').textContent = wx.element.hidden ? 'Show weather' : 'Hide weather';
   if (L.web){ webHist.push(L.web); q(web, '.wf').src = L.web; q(web, '.wOpen').href = L.web; }
@@ -1102,7 +1226,7 @@ function flatOff(){
 }
 
 /* ---------- snapshot: room + screens + 3D + drawings in one picture ---------- */
-const PNAME = {vid: '▶ YouTube', info: 'Hand controls', clock: '', wx: '', web: '🌐 Browser', kb: '⌨ Keyboard', stocks: '📈 Stocks', sp: '♫ Spotify', ps: '🎮 PS5'};
+const PNAME = {vid: '▶ YouTube', info: 'Hand controls', clock: '', wx: '', web: '🌐 Browser', kb: '⌨ Keyboard', rb: '🧭 Real browser', stocks: '📈 Stocks', sp: '♫ Spotify', ps: '🎮 PS5'};
 function snapshot(){
   const c = document.createElement('canvas'); c.width = W * DPR; c.height = H * DPR;
   const x = c.getContext('2d'); x.scale(DPR, DPR);
