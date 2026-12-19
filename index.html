@@ -765,9 +765,13 @@ let toastT;
 function toast(t, ms = 2200){ const el = $('#toast'); el.textContent = t; el.style.opacity = 1; clearTimeout(toastT); toastT = setTimeout(() => el.style.opacity = 0, ms); }
 /* no server: use the phone's own browser. Phones only allow that after a real finger tap, so if it is blocked we show a tap button */
 function phoneBrowser(){
-  const w = window.open('https://www.google.com', '_blank');
-  if (w) return;
-  const a = $('#pb'); a.style.display = 'block'; clearTimeout(phoneBrowser.t); phoneBrowser.t = setTimeout(() => a.style.display = 'none', 15000);
+  // iPhone but not in Safari (Chrome/Firefox/Edge): the x-safari-https:// link asks iOS to open Safari instead. It needs a finger tap, so go straight to the button.
+  const iosOther = /iPhone|iPad|iPod/.test(navigator.userAgent) && /CriOS|FxiOS|EdgiOS|OPiOS/.test(navigator.userAgent);
+  if (!iosOther){ const w = window.open('https://www.google.com', '_blank'); if (w) return; }
+  const a = $('#pb');
+  a.href = iosOther ? 'x-safari-https://www.google.com' : 'https://www.google.com'; a.target = iosOther ? '_self' : '_blank';
+  a.textContent = iosOther ? '🌐 Tap here to open Safari' : "🌐 Tap here to open your phone's browser";
+  a.style.display = 'block'; clearTimeout(phoneBrowser.t); phoneBrowser.t = setTimeout(() => a.style.display = 'none', 15000);
   toast('Your phone needs one finger tap to open its browser. Tap the button.', 6000);
 }
 $('#pb').addEventListener('click', () => { $('#pb').style.display = 'none'; });
