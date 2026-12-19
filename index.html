@@ -108,6 +108,7 @@ button.sel{border-color:var(--acc);color:var(--acc)}
 #go{width:100%;min-height:58px;font-size:19px;background:var(--acc);color:#001018;border:0}
 #pw{width:100%;min-height:54px;margin:0 0 14px;padding:0 16px;font-size:18px;color:#fff;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.22);border-radius:16px;box-sizing:border-box}
 #pw[hidden]{display:none}
+#pb{position:fixed;left:50%;bottom:120px;transform:translateX(-50%);z-index:8;display:none;padding:18px 28px;border-radius:999px;background:var(--acc);color:#001018;font:700 20px -apple-system,system-ui,sans-serif;text-decoration:none;white-space:nowrap;box-shadow:0 10px 40px rgba(0,0,0,.5)}
 #st{margin-top:14px;font-size:15px;color:#9fe9ff;min-height:22px}
 </style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
@@ -134,6 +135,7 @@ button.sel{border-color:var(--acc);color:var(--acc)}
     <span id="score">0 · 60s</span><button data-act="exitMode">Quit game</button>
   </div>
   <div id="toast"></div>
+  <a id="pb" target="_blank" rel="noopener" href="https://www.google.com">🌐 Tap here to open your phone's browser</a>
   <div id="ring" hidden></div>
   <div id="menu" hidden>
     <h3>Play</h3>
@@ -761,6 +763,14 @@ function ringAt(x, y, k = .35){
 function toggleMenu(v){ menu.hidden = v === undefined ? !menu.hidden : !v; }
 let toastT;
 function toast(t, ms = 2200){ const el = $('#toast'); el.textContent = t; el.style.opacity = 1; clearTimeout(toastT); toastT = setTimeout(() => el.style.opacity = 0, ms); }
+/* no server: use the phone's own browser. Phones only allow that after a real finger tap, so if it is blocked we show a tap button */
+function phoneBrowser(){
+  const w = window.open('https://www.google.com', '_blank');
+  if (w) return;
+  const a = $('#pb'); a.style.display = 'block'; clearTimeout(phoneBrowser.t); phoneBrowser.t = setTimeout(() => a.style.display = 'none', 15000);
+  toast('Your phone needs one finger tap to open its browser. Tap the button.', 6000);
+}
+$('#pb').addEventListener('click', () => { $('#pb').style.display = 'none'; });
 const acts = {
   menu: () => toggleMenu(), close: () => toggleMenu(false),
   play: () => ytCmd(ytState === 1 ? 'pauseVideo' : 'playVideo'),
@@ -774,7 +784,7 @@ const acts = {
   wBack: () => { if (webHist.length > 1){ webHist.pop(); openWeb(webHist[webHist.length - 1], false); } else toast('Nothing to go back to'); },
   wReload: () => { const f = q(web, '.wf'); if (f.src) f.src = f.src; },
   wClose: () => { web.element.hidden = true; },
-  ytHere: () => front(vid), webHere: () => { if (typeof rmt !== 'undefined' && rmt.on) return acts.rbHere(); if (!webHist.length) openWeb('https://en.m.wikipedia.org/wiki/Main_Page'); front(web); },
+  ytHere: () => front(vid), webHere: () => { if (typeof rmt !== 'undefined' && rmt.on) return acts.rbHere(); phoneBrowser(); },
   spotify: () => { spInit(); front(sp); toast('First time: press 👆 Touch, then tap Spotify\'s play button with your finger'); },
   spToggle: () => spCtl ? spCtl.togglePlay() : toast('Spotify is still loading'),
   spBack: () => spCtl && spCtl.seek(Math.max(0, spPos - 15)), spFwd: () => spCtl && spCtl.seek(spPos + 15),
